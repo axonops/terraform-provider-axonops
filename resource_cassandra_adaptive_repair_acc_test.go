@@ -33,6 +33,23 @@ resource "axonops_cassandra_adaptive_repair" "a" {
 				Check: resource.TestCheckResourceAttr("axonops_cassandra_adaptive_repair.a", "active", "false"),
 			},
 			{
+				Config: testAccProviderConfig(srv.URL()) + `
+resource "axonops_cassandra_adaptive_repair" "a" {
+  cluster_name              = "ccluster"
+  cluster_type              = "cassandra"
+  active                    = true
+  max_concurrent_segments   = 20
+  repair_ahead_of_schedule  = true
+  segment_target_size_mb    = 2048
+}
+`,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("axonops_cassandra_adaptive_repair.a", "max_concurrent_segments", "20"),
+					resource.TestCheckResourceAttr("axonops_cassandra_adaptive_repair.a", "repair_ahead_of_schedule", "true"),
+					resource.TestCheckResourceAttr("axonops_cassandra_adaptive_repair.a", "segment_target_size_mb", "2048"),
+				),
+			},
+			{
 				ResourceName:                         "axonops_cassandra_adaptive_repair.a",
 				ImportState:                          true,
 				ImportStateVerify:                    true,

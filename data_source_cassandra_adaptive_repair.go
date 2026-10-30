@@ -63,8 +63,17 @@ func (d *cassandraAdaptiveRepairDataSource) Schema(ctx context.Context, req data
 				Description: "Whether adaptive repair is enabled.",
 			},
 			"parallelism": schema.Int64Attribute{
+				Computed:           true,
+				DeprecationMessage: "Use max_concurrent_segments instead. TableParallelism is no longer used by the AxonOps API.",
+				Description:        "Deprecated: use max_concurrent_segments. Number of tables to repair concurrently.",
+			},
+			"max_concurrent_segments": schema.Int64Attribute{
 				Computed:    true,
-				Description: "Number of tables to repair concurrently.",
+				Description: "Maximum number of adaptive repair segments in flight. Null when auto-calculated from cluster topology. Requires AxonOps Server 2.0.41 or later.",
+			},
+			"repair_ahead_of_schedule": schema.BoolAttribute{
+				Computed:    true,
+				Description: "Whether tables ahead of schedule may use spare repair slots. Requires AxonOps Server 2.0.41 or later.",
 			},
 			"gc_grace_threshold": schema.Int64Attribute{
 				Computed:    true,
@@ -96,16 +105,18 @@ func (d *cassandraAdaptiveRepairDataSource) Schema(ctx context.Context, req data
 }
 
 type cassandraAdaptiveRepairDataSourceData struct {
-	ClusterName         types.String `tfsdk:"cluster_name"`
-	ClusterType         types.String `tfsdk:"cluster_type"`
-	Active              types.Bool   `tfsdk:"active"`
-	Parallelism         types.Int64  `tfsdk:"parallelism"`
-	GcGraceThreshold    types.Int64  `tfsdk:"gc_grace_threshold"`
-	BlacklistedTables   types.List   `tfsdk:"blacklisted_tables"`
-	FilterTwcsTables    types.Bool   `tfsdk:"filter_twcs_tables"`
-	SegmentRetries      types.Int64  `tfsdk:"segment_retries"`
-	SegmentsPerVnode    types.Int64  `tfsdk:"segments_per_vnode"`
-	SegmentTargetSizeMB types.Int64  `tfsdk:"segment_target_size_mb"`
+	ClusterName           types.String `tfsdk:"cluster_name"`
+	ClusterType           types.String `tfsdk:"cluster_type"`
+	Active                types.Bool   `tfsdk:"active"`
+	Parallelism           types.Int64  `tfsdk:"parallelism"`
+	MaxConcurrentSegments types.Int64  `tfsdk:"max_concurrent_segments"`
+	RepairAheadOfSchedule types.Bool   `tfsdk:"repair_ahead_of_schedule"`
+	GcGraceThreshold      types.Int64  `tfsdk:"gc_grace_threshold"`
+	BlacklistedTables     types.List   `tfsdk:"blacklisted_tables"`
+	FilterTwcsTables      types.Bool   `tfsdk:"filter_twcs_tables"`
+	SegmentRetries        types.Int64  `tfsdk:"segment_retries"`
+	SegmentsPerVnode      types.Int64  `tfsdk:"segments_per_vnode"`
+	SegmentTargetSizeMB   types.Int64  `tfsdk:"segment_target_size_mb"`
 }
 
 func (d *cassandraAdaptiveRepairDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
@@ -131,6 +142,12 @@ func (d *cassandraAdaptiveRepairDataSource) Read(ctx context.Context, req dataso
 	data.ClusterType = types.StringValue(clusterType)
 	data.Active = types.BoolValue(settings.Active)
 	data.Parallelism = types.Int64Value(int64(settings.TableParallelism))
+	if settings.MaxConcurrentSegments == -1 {
+		data.MaxConcurrentSegments = types.Int64Null()
+	} else {
+		data.MaxConcurrentSegments = types.Int64Value(int64(settings.MaxConcurrentSegments))
+	}
+	data.RepairAheadOfSchedule = types.BoolValue(settings.RepairAheadOfSchedule)
 	data.GcGraceThreshold = types.Int64Value(int64(settings.GcGraceThreshold))
 	data.FilterTwcsTables = types.BoolValue(settings.FilterTWCSTables)
 	data.SegmentRetries = types.Int64Value(int64(settings.SegmentRetries))
