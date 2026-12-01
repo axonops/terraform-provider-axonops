@@ -109,12 +109,12 @@ func (r *cassandraRollingRestartSettingsResource) Schema(ctx context.Context, re
 				Optional:    true,
 				Computed:    true,
 				Default:     stringdefault.StaticString(defaultRollingRestartTimeout),
-				Description: "How long the script may run on one node before the restart fails, as a number with a single unit (s, m, h, d or w), e.g. \"90s\" or \"15m\". Compound values such as \"1h30m\" are not supported. Default: 5m",
+				Description: "Stored default for how long the script may run on one node before the restart fails, as a number with a single unit (s, m, h, d or w), e.g. \"90s\" or \"15m\". Compound values such as \"1h30m\" are not supported. Default: 5m",
 				Validators:  []validator.String{singleUnitDurationValidator()},
 			},
-			"dc_parallelism":   parallelism("How many datacenters to restart at the same time, from 1 to 32767. Default: 1"),
-			"rack_parallelism": parallelism("How many racks to restart at the same time within a datacenter, from 1 to 32767. Default: 1"),
-			"node_parallelism": parallelism("How many nodes to restart at the same time within a rack, from 1 to 32767. Values above 1 take several replicas down together. Default: 1"),
+			"dc_parallelism":   parallelism("Stored default for how many datacenters to restart at the same time, from 1 to 32767. Default: 1"),
+			"rack_parallelism": parallelism("Stored default for how many racks to restart at the same time within a datacenter, from 1 to 32767. Default: 1"),
+			"node_parallelism": parallelism("Stored default for how many nodes to restart at the same time within a rack, from 1 to 32767. Values above 1 take several replicas down together. Default: 1"),
 		},
 	}
 }

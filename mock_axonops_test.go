@@ -98,6 +98,12 @@ type mockAxonOpsServer struct {
 	agentTolerance map[string]*axonopsClient.AgentDisconnectionTolerance
 	// rolling restart settings: "clusterType/clusterName" -> settings
 	rollingRestart map[string]*mockRollingRestartSettings
+	// rollingRestartFailPuts and rollingRestartFailGets are how many of the
+	// next requests answer 500.
+	rollingRestartFailPuts int
+	rollingRestartFailGets int
+	// rollingRestartRespell maps a timeout to the spelling stored on PUT.
+	rollingRestartRespell map[string]string
 	// scheduled repairs: clusterName -> list of entries
 	scheduledRepairs map[string][]axonopsClient.ScheduledRepairEntry
 
@@ -1170,16 +1176,29 @@ func (m *mockAxonOpsServer) handleRollingRestartSettings(w http.ResponseWriter, 
 
 	switch r.Method {
 	case http.MethodGet:
+		if m.rollingRestartFailGets > 0 {
+			m.rollingRestartFailGets--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		s := m.rollingRestart[key]
 		if s == nil {
 			s = mockDefaultRollingRestart(clusterType)
 		}
 		writeJSON(w, http.StatusOK, s)
 	case http.MethodPut:
+		if m.rollingRestartFailPuts > 0 {
+			m.rollingRestartFailPuts--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		var s mockRollingRestartSettings
 		if err := json.Unmarshal(readBody(r), &s); err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
+		}
+		if spelling, ok := m.rollingRestartRespell[s.ScriptExecutionTimeout]; ok {
+			s.ScriptExecutionTimeout = spelling
 		}
 		m.rollingRestart[key] = &s
 		w.WriteHeader(http.StatusNoContent)

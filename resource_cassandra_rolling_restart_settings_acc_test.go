@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -233,6 +234,95 @@ func TestAccCassandraRollingRestartSettings_invalidImportID(t *testing.T) {
 					ImportStateId: tc.id,
 					ExpectError:   regexp.MustCompile(tc.err),
 				}},
+			})
+		})
+	}
+}
+
+// TestAccCassandraRollingRestartSettings_respelledTimeout checks that a write
+// is confirmed when the server stores the timeout in another spelling.
+func TestAccCassandraRollingRestartSettings_respelledTimeout(t *testing.T) {
+	srv := newAccTestServer(t)
+	srv.rollingRestartRespell = map[string]string{"60m": "1h"}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{{
+			Config: testAccRollingRestartConfig(srv, `
+  restart_script           = "true"
+  script_execution_timeout = "60m"
+`),
+			Check: resource.TestCheckResourceAttr(testAccRollingRestartName, "script_execution_timeout", "60m"),
+		}},
+	})
+}
+
+// TestAccCassandraRollingRestartSettings_serverErrors checks that a failed
+// request in each operation is reported and that a retry recovers.
+func TestAccCassandraRollingRestartSettings_serverErrors(t *testing.T) {
+	srv := newAccTestServer(t)
+	failPut := func() {
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		srv.rollingRestartFailPuts = 1
+	}
+	failGet := func() {
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		srv.rollingRestartFailGets = 1
+	}
+	initial := testAccRollingRestartConfig(srv, `
+  restart_script = "true"
+`)
+	changed := testAccRollingRestartConfig(srv, `
+  restart_script = "sudo systemctl restart cassandra"
+`)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccRollingRestartIs(srv, "cassandra", *mockDefaultRollingRestart("cassandra")),
+		Steps: []resource.TestStep{
+			{PreConfig: failPut, Config: initial, ExpectError: regexp.MustCompile(`Unable to set rolling restart settings`)},
+			{Config: initial},
+			{PreConfig: failGet, Config: initial, ExpectError: regexp.MustCompile(`Unable to read rolling restart settings`)},
+			{PreConfig: failPut, Config: changed, ExpectError: regexp.MustCompile(`Unable to update rolling restart settings`)},
+			{Config: changed, Check: resource.TestCheckResourceAttr(testAccRollingRestartName, "restart_script", "sudo systemctl restart cassandra")},
+			{PreConfig: failPut, Config: changed, Destroy: true, ExpectError: regexp.MustCompile(`Unable to reset rolling restart settings`)},
+		},
+	})
+}
+
+// TestAccCassandraRollingRestartSettings_replace checks that changing the
+// cluster resets the old one and recreates the settings on the new one.
+func TestAccCassandraRollingRestartSettings_replace(t *testing.T) {
+	config := func(srv *mockAxonOpsServer, clusterType, clusterName string) string {
+		return testAccProviderConfig(srv.URL()) + fmt.Sprintf(`
+resource "axonops_cassandra_rolling_restart_settings" "t" {
+  cluster_name   = %q
+  cluster_type   = %q
+  restart_script = "true"
+}
+`, clusterName, clusterType)
+	}
+
+	for name, to := range map[string][2]string{
+		"cluster_name": {"cassandra", "other"},
+		"cluster_type": {"dse", "ccluster"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newAccTestServer(t)
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Steps: []resource.TestStep{
+					{Config: config(srv, "cassandra", "ccluster")},
+					{
+						Config: config(srv, to[0], to[1]),
+						ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+							plancheck.ExpectResourceAction(testAccRollingRestartName, plancheck.ResourceActionReplace),
+						}},
+						Check: testAccRollingRestartIs(srv, "cassandra", *mockDefaultRollingRestart("cassandra")),
+					},
+				},
 			})
 		})
 	}
