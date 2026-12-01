@@ -75,11 +75,23 @@ func (r *cassandraAdaptiveRepairResource) Schema(ctx context.Context, req resour
 				Description: "Whether adaptive repair is enabled. Default: true",
 			},
 			"parallelism": schema.Int64Attribute{
+				Optional:           true,
+				Computed:           true,
+				Default:            int64default.StaticInt64(10),
+				DeprecationMessage: "Use max_concurrent_segments instead. TableParallelism is no longer used by the AxonOps API.",
+				Description:        "Deprecated: use max_concurrent_segments. Number of tables to repair concurrently. Default: 10",
+				Validators:         []validator.Int64{int64validator.AtLeast(1)},
+			},
+			"max_concurrent_segments": schema.Int64Attribute{
+				Optional:    true,
+				Description: "Maximum number of adaptive repair segments in flight across the cluster. When unset, the server auto-calculates the limit from the cluster topology. Requires AxonOps Server 2.0.41 or later.",
+				Validators:  []validator.Int64{int64validator.AtLeast(1)},
+			},
+			"repair_ahead_of_schedule": schema.BoolAttribute{
 				Optional:    true,
 				Computed:    true,
-				Default:     int64default.StaticInt64(10),
-				Description: "Number of tables to repair concurrently. Default: 10",
-				Validators:  []validator.Int64{int64validator.AtLeast(1)},
+				Default:     booldefault.StaticBool(false),
+				Description: "When true, tables that are ahead of their repair schedule may use spare repair slots. Normally disabled. Default: false. Requires AxonOps Server 2.0.41 or later.",
 			},
 			"gc_grace_threshold": schema.Int64Attribute{
 				Optional:    true,
@@ -118,8 +130,8 @@ func (r *cassandraAdaptiveRepairResource) Schema(ctx context.Context, req resour
 			"segment_target_size_mb": schema.Int64Attribute{
 				Optional:    true,
 				Computed:    true,
-				Default:     int64default.StaticInt64(256),
-				Description: "Target segment size in MB. Default: 256",
+				Default:     int64default.StaticInt64(1024),
+				Description: "Target segment size in MB. Default: 1024",
 				Validators:  []validator.Int64{int64validator.AtLeast(1)},
 			},
 		},
@@ -127,16 +139,18 @@ func (r *cassandraAdaptiveRepairResource) Schema(ctx context.Context, req resour
 }
 
 type cassandraAdaptiveRepairResourceData struct {
-	ClusterName         types.String `tfsdk:"cluster_name"`
-	ClusterType         types.String `tfsdk:"cluster_type"`
-	Active              types.Bool   `tfsdk:"active"`
-	Parallelism         types.Int64  `tfsdk:"parallelism"`
-	GcGraceThreshold    types.Int64  `tfsdk:"gc_grace_threshold"`
-	BlacklistedTables   types.List   `tfsdk:"blacklisted_tables"`
-	FilterTwcsTables    types.Bool   `tfsdk:"filter_twcs_tables"`
-	SegmentRetries      types.Int64  `tfsdk:"segment_retries"`
-	SegmentsPerVnode    types.Int64  `tfsdk:"segments_per_vnode"`
-	SegmentTargetSizeMB types.Int64  `tfsdk:"segment_target_size_mb"`
+	ClusterName           types.String `tfsdk:"cluster_name"`
+	ClusterType           types.String `tfsdk:"cluster_type"`
+	Active                types.Bool   `tfsdk:"active"`
+	Parallelism           types.Int64  `tfsdk:"parallelism"`
+	MaxConcurrentSegments types.Int64  `tfsdk:"max_concurrent_segments"`
+	RepairAheadOfSchedule types.Bool   `tfsdk:"repair_ahead_of_schedule"`
+	GcGraceThreshold      types.Int64  `tfsdk:"gc_grace_threshold"`
+	BlacklistedTables     types.List   `tfsdk:"blacklisted_tables"`
+	FilterTwcsTables      types.Bool   `tfsdk:"filter_twcs_tables"`
+	SegmentRetries        types.Int64  `tfsdk:"segment_retries"`
+	SegmentsPerVnode      types.Int64  `tfsdk:"segments_per_vnode"`
+	SegmentTargetSizeMB   types.Int64  `tfsdk:"segment_target_size_mb"`
 }
 
 func (r *cassandraAdaptiveRepairResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -158,15 +172,22 @@ func (r *cassandraAdaptiveRepairResource) Create(ctx context.Context, req resour
 		blacklisted = []string{}
 	}
 
+	maxConcSeg := -1 // -1 = auto-calculate from cluster topology
+	if !data.MaxConcurrentSegments.IsNull() {
+		maxConcSeg = int(data.MaxConcurrentSegments.ValueInt64())
+	}
+
 	settings := axonopsClient.AdaptiveRepairSettings{
-		Active:              data.Active.ValueBool(),
-		GcGraceThreshold:    int(data.GcGraceThreshold.ValueInt64()),
-		TableParallelism:    int(data.Parallelism.ValueInt64()),
-		BlacklistedTables:   blacklisted,
-		FilterTWCSTables:    data.FilterTwcsTables.ValueBool(),
-		SegmentRetries:      int(data.SegmentRetries.ValueInt64()),
-		SegmentsPerVnode:    int(data.SegmentsPerVnode.ValueInt64()),
-		SegmentTargetSizeMB: int(data.SegmentTargetSizeMB.ValueInt64()),
+		Active:                data.Active.ValueBool(),
+		GcGraceThreshold:      int(data.GcGraceThreshold.ValueInt64()),
+		TableParallelism:      int(data.Parallelism.ValueInt64()),
+		MaxConcurrentSegments: maxConcSeg,
+		RepairAheadOfSchedule: data.RepairAheadOfSchedule.ValueBool(),
+		BlacklistedTables:     blacklisted,
+		FilterTWCSTables:      data.FilterTwcsTables.ValueBool(),
+		SegmentRetries:        int(data.SegmentRetries.ValueInt64()),
+		SegmentsPerVnode:      int(data.SegmentsPerVnode.ValueInt64()),
+		SegmentTargetSizeMB:   int(data.SegmentTargetSizeMB.ValueInt64()),
 	}
 
 	err := r.client.UpdateCassandraAdaptiveRepair(ctx, data.ClusterType.ValueString(), data.ClusterName.ValueString(), settings)
@@ -196,11 +217,12 @@ func (r *cassandraAdaptiveRepairResource) confirmSettings(ctx context.Context, c
 		if err != nil || got == nil {
 			return struct{}{}, false, err
 		}
+		maxConcMatch := want.MaxConcurrentSegments == -1 || got.MaxConcurrentSegments == want.MaxConcurrentSegments
 		return struct{}{}, got.Active == want.Active &&
 			got.GcGraceThreshold == want.GcGraceThreshold &&
-			got.TableParallelism == want.TableParallelism &&
 			got.FilterTWCSTables == want.FilterTWCSTables &&
-			got.SegmentRetries == want.SegmentRetries, nil
+			got.SegmentRetries == want.SegmentRetries &&
+			maxConcMatch, nil
 	})
 	return err
 }
@@ -222,6 +244,12 @@ func (r *cassandraAdaptiveRepairResource) Read(ctx context.Context, req resource
 
 	data.Active = types.BoolValue(settings.Active)
 	data.Parallelism = types.Int64Value(int64(settings.TableParallelism))
+	if settings.MaxConcurrentSegments == -1 {
+		data.MaxConcurrentSegments = types.Int64Null()
+	} else {
+		data.MaxConcurrentSegments = types.Int64Value(int64(settings.MaxConcurrentSegments))
+	}
+	data.RepairAheadOfSchedule = types.BoolValue(settings.RepairAheadOfSchedule)
 	data.GcGraceThreshold = types.Int64Value(int64(settings.GcGraceThreshold))
 	data.FilterTwcsTables = types.BoolValue(settings.FilterTWCSTables)
 	data.SegmentRetries = types.Int64Value(int64(settings.SegmentRetries))
@@ -257,15 +285,22 @@ func (r *cassandraAdaptiveRepairResource) Update(ctx context.Context, req resour
 		blacklisted = []string{}
 	}
 
+	maxConcSegUpdate := -1 // -1 = auto-calculate from cluster topology
+	if !data.MaxConcurrentSegments.IsNull() {
+		maxConcSegUpdate = int(data.MaxConcurrentSegments.ValueInt64())
+	}
+
 	settings := axonopsClient.AdaptiveRepairSettings{
-		Active:              data.Active.ValueBool(),
-		GcGraceThreshold:    int(data.GcGraceThreshold.ValueInt64()),
-		TableParallelism:    int(data.Parallelism.ValueInt64()),
-		BlacklistedTables:   blacklisted,
-		FilterTWCSTables:    data.FilterTwcsTables.ValueBool(),
-		SegmentRetries:      int(data.SegmentRetries.ValueInt64()),
-		SegmentsPerVnode:    int(data.SegmentsPerVnode.ValueInt64()),
-		SegmentTargetSizeMB: int(data.SegmentTargetSizeMB.ValueInt64()),
+		Active:                data.Active.ValueBool(),
+		GcGraceThreshold:      int(data.GcGraceThreshold.ValueInt64()),
+		TableParallelism:      int(data.Parallelism.ValueInt64()),
+		MaxConcurrentSegments: maxConcSegUpdate,
+		RepairAheadOfSchedule: data.RepairAheadOfSchedule.ValueBool(),
+		BlacklistedTables:     blacklisted,
+		FilterTWCSTables:      data.FilterTwcsTables.ValueBool(),
+		SegmentRetries:        int(data.SegmentRetries.ValueInt64()),
+		SegmentsPerVnode:      int(data.SegmentsPerVnode.ValueInt64()),
+		SegmentTargetSizeMB:   int(data.SegmentTargetSizeMB.ValueInt64()),
 	}
 
 	err := r.client.UpdateCassandraAdaptiveRepair(ctx, data.ClusterType.ValueString(), data.ClusterName.ValueString(), settings)
@@ -296,14 +331,16 @@ func (r *cassandraAdaptiveRepairResource) Delete(ctx context.Context, req resour
 
 	// Reset to defaults with Active=false
 	settings := axonopsClient.AdaptiveRepairSettings{
-		Active:              false,
-		GcGraceThreshold:    86400,
-		TableParallelism:    10,
-		BlacklistedTables:   []string{},
-		FilterTWCSTables:    true,
-		SegmentRetries:      3,
-		SegmentsPerVnode:    1,
-		SegmentTargetSizeMB: 256,
+		Active:                false,
+		GcGraceThreshold:      86400,
+		TableParallelism:      10,
+		MaxConcurrentSegments: -1, // auto-calculate
+		RepairAheadOfSchedule: false,
+		BlacklistedTables:     []string{},
+		FilterTWCSTables:      true,
+		SegmentRetries:        3,
+		SegmentsPerVnode:      1,
+		SegmentTargetSizeMB:   1024,
 	}
 
 	err := r.client.UpdateCassandraAdaptiveRepair(ctx, data.ClusterType.ValueString(), data.ClusterName.ValueString(), settings)
@@ -340,6 +377,12 @@ func (r *cassandraAdaptiveRepairResource) ImportState(ctx context.Context, req r
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("cluster_type"), clusterType)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("active"), settings.Active)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("parallelism"), int64(settings.TableParallelism))...)
+	if settings.MaxConcurrentSegments == -1 {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("max_concurrent_segments"), types.Int64Null())...)
+	} else {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("max_concurrent_segments"), int64(settings.MaxConcurrentSegments))...)
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("repair_ahead_of_schedule"), settings.RepairAheadOfSchedule)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("gc_grace_threshold"), int64(settings.GcGraceThreshold))...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("filter_twcs_tables"), settings.FilterTWCSTables)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("segment_retries"), int64(settings.SegmentRetries))...)

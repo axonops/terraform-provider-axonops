@@ -138,6 +138,7 @@ provider "axonops" {
 - `axonops_cassandra_adaptive_repair` - Configure adaptive repair
 - `axonops_cassandra_commitlog_settings` - Archive commitlogs for point-in-time restore
 - `axonops_cassandra_agent_disconnect_tolerance` - Set agent disconnection alert thresholds
+- `axonops_cassandra_rolling_restart_settings` - Set the rolling restart script and its defaults
 
 ### Monitoring & Alerting
 - `axonops_metric_alert_rule` - Create metric-based alert rules

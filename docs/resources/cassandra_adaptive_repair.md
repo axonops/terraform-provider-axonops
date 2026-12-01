@@ -12,26 +12,32 @@ Manages Cassandra adaptive repair settings for a cluster.
 ## Example Usage
 
 ```terraform
-# Basic adaptive repair
+# Basic adaptive repair — segment concurrency auto-calculated from cluster topology
 resource "axonops_cassandra_adaptive_repair" "basic" {
   cluster_name = "my-cassandra-cluster"
   active       = true
 }
 
-# Custom configuration
+# Custom configuration with explicit segment concurrency limit
 resource "axonops_cassandra_adaptive_repair" "custom" {
-  cluster_name       = "my-cassandra-cluster"
-  active             = true
-  parallelism        = 5
-  gc_grace_threshold = 43200 # 12 hours
-  segment_retries    = 5
+  cluster_name            = "my-cassandra-cluster"
+  active                  = true
+  max_concurrent_segments = 20
+  gc_grace_threshold      = 43200 # 12 hours
+  segment_retries         = 5
+}
+
+# Faster repairs: run ahead of schedule to utilise spare capacity
+resource "axonops_cassandra_adaptive_repair" "fast" {
+  cluster_name             = "my-cassandra-cluster"
+  active                   = true
+  repair_ahead_of_schedule = true
 }
 
 # With table exclusions
 resource "axonops_cassandra_adaptive_repair" "with_exclusions" {
   cluster_name       = "my-cassandra-cluster"
   active             = true
-  parallelism        = 8
   filter_twcs_tables = true
   blacklisted_tables = [
     "my_keyspace.large_table",
@@ -54,9 +60,11 @@ resource "axonops_cassandra_adaptive_repair" "with_exclusions" {
 - `cluster_type` (String) The cluster type (cassandra or dse). Default: cassandra
 - `filter_twcs_tables` (Boolean) Whether to exclude TWCS (TimeWindowCompactionStrategy) tables. Default: true
 - `gc_grace_threshold` (Number) GC grace period threshold in seconds. Default: 86400
-- `parallelism` (Number) Number of tables to repair concurrently. Default: 10
+- `max_concurrent_segments` (Number) Maximum number of adaptive repair segments in flight across the cluster. When unset, the server auto-calculates the limit from the cluster topology. Requires AxonOps Server 2.0.41 or later.
+- `parallelism` (Number, Deprecated) Deprecated: use max_concurrent_segments. Number of tables to repair concurrently. Default: 10
+- `repair_ahead_of_schedule` (Boolean) When true, tables that are ahead of their repair schedule may use spare repair slots. Normally disabled. Default: false. Requires AxonOps Server 2.0.41 or later.
 - `segment_retries` (Number) Maximum retry attempts per segment. Default: 3
-- `segment_target_size_mb` (Number) Target segment size in MB. Default: 256
+- `segment_target_size_mb` (Number) Target segment size in MB. Default: 1024
 - `segments_per_vnode` (Number) Number of segments per vnode. Default: 1
 
 ## Import

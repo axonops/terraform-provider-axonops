@@ -96,6 +96,14 @@ type mockAxonOpsServer struct {
 	commitLogPITRDisabled bool
 	// agent disconnection tolerance: "clusterType/clusterName" -> settings
 	agentTolerance map[string]*axonopsClient.AgentDisconnectionTolerance
+	// rolling restart settings: "clusterType/clusterName" -> settings
+	rollingRestart map[string]*mockRollingRestartSettings
+	// rollingRestartFailPuts and rollingRestartFailGets are how many of the
+	// next requests answer 500.
+	rollingRestartFailPuts int
+	rollingRestartFailGets int
+	// rollingRestartRespell maps a timeout to the spelling stored on PUT.
+	rollingRestartRespell map[string]string
 	// scheduled repairs: clusterName -> list of entries
 	scheduledRepairs map[string][]axonopsClient.ScheduledRepairEntry
 
@@ -152,6 +160,7 @@ func newMockAxonOpsServer(t interface{ Cleanup(func()) }) *mockAxonOpsServer {
 		scheduledRepairs:  map[string][]axonopsClient.ScheduledRepairEntry{},
 		commitLogSettings: map[string][]axonopsClient.CommitLogArchiveSettings{},
 		agentTolerance:    map[string]*axonopsClient.AgentDisconnectionTolerance{},
+		rollingRestart:    map[string]*mockRollingRestartSettings{},
 		dashboards:        map[string]*axonopsClient.DashboardTemplateResponse{},
 		alertRules:        map[string][]axonopsClient.MetricAlertRule{},
 		integrations:      map[string][]*mockIntegration{},
@@ -431,6 +440,12 @@ func (m *mockAxonOpsServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 		// configs/agentDisconnectionTolerance/{org}/{clusterType}/{clusterName}
 		if len(parts) >= 5 && parts[1] == "agentDisconnectionTolerance" {
 			m.handleAgentTolerance(w, r, parts[3], parts[4])
+			return
+		}
+	case "rollingRestartSettings":
+		// rollingRestartSettings/{org}/{clusterType}/{clusterName}
+		if len(parts) >= 4 {
+			m.handleRollingRestartSettings(w, r, parts[2], parts[3])
 			return
 		}
 	case "alert-rules":
@@ -1117,6 +1132,76 @@ func (m *mockAxonOpsServer) handleAgentTolerance(w http.ResponseWriter, r *http.
 		}
 		m.agentTolerance[key] = &t
 		w.WriteHeader(http.StatusOK)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// --- rolling restart settings ---
+
+// mockRollingRestartSettings mirrors the AxonOps server struct rather than
+// reusing the client's, so a wrong JSON key in the client fails the tests.
+type mockRollingRestartSettings struct {
+	RestartScript          string `json:"restartScript"`
+	HealthCheckTimeout     string `json:"healthCheckTimeout"`
+	DCParallelism          int16
+	RackParallelism        int16  `json:"rackParallelism"`
+	NodeParallelism        int16  `json:"nodeParallelism"`
+	ScriptExecutionTimeout string `json:"scriptExecutionTimeout"`
+}
+
+// mockDefaultRestartScripts are the scripts the AxonOps server assigns to a
+// cluster that was never configured.
+var mockDefaultRestartScripts = map[string]string{
+	"cassandra": "echo 'stopping cassandra';\nsudo service cassandra stop; \nwhile [ `ss -l | grep {{.comp_listen_address}}:{{.comp_native_transport_port}} | wc -l` -gt 0 ]; \n do echo 'cassandra is still UP'; \n sleep 3;\ndone && \necho 'cassandra is now DOWN';\n\necho 'starting cassandra';\nsudo service cassandra start; \nwhile [ `ss -l | grep {{.comp_listen_address}}:{{.comp_native_transport_port}} | wc -l` -lt 1 ];  \n do echo 'cassandra is still DOWN'; \n sleep 3; \ndone && \necho 'cassandra is now UP' ",
+	"dse":       "echo 'stopping dse';\nsudo service dse stop; \nwhile [ `ss -l | grep {{.comp_listen_address}}:{{.comp_native_transport_port}} | wc -l` -gt 0 ]; \n do echo 'dse is still UP'; \n sleep 3;\ndone && \necho 'dse is now DOWN';\n\necho 'starting dse';\nsudo service dse start; \nwhile [ `ss -l | grep {{.comp_listen_address}}:{{.comp_native_transport_port}} | wc -l` -lt 1 ];  \n do echo 'dse is still DOWN'; \n sleep 3; \ndone && \necho 'dse is now UP' ",
+}
+
+func mockDefaultRollingRestart(clusterType string) *mockRollingRestartSettings {
+	return &mockRollingRestartSettings{
+		RestartScript:          mockDefaultRestartScripts[clusterType],
+		ScriptExecutionTimeout: "5m",
+		DCParallelism:          1,
+		RackParallelism:        1,
+		NodeParallelism:        1,
+	}
+}
+
+// handleRollingRestartSettings serves "rollingRestartSettings". PUT replaces
+// the whole document, as the real API does.
+func (m *mockAxonOpsServer) handleRollingRestartSettings(w http.ResponseWriter, r *http.Request, clusterType, clusterName string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := clusterKey(clusterType, clusterName)
+
+	switch r.Method {
+	case http.MethodGet:
+		if m.rollingRestartFailGets > 0 {
+			m.rollingRestartFailGets--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		s := m.rollingRestart[key]
+		if s == nil {
+			s = mockDefaultRollingRestart(clusterType)
+		}
+		writeJSON(w, http.StatusOK, s)
+	case http.MethodPut:
+		if m.rollingRestartFailPuts > 0 {
+			m.rollingRestartFailPuts--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		var s mockRollingRestartSettings
+		if err := json.Unmarshal(readBody(r), &s); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if spelling, ok := m.rollingRestartRespell[s.ScriptExecutionTimeout]; ok {
+			s.ScriptExecutionTimeout = spelling
+		}
+		m.rollingRestart[key] = &s
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}

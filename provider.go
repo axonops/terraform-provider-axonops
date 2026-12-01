@@ -306,6 +306,7 @@ func (p *axonopsProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewCassandraBackupResource,
 		NewCassandraCommitLogSettingsResource,
 		NewCassandraAgentDisconnectToleranceResource,
+		NewCassandraRollingRestartSettingsResource,
 		NewMetricAlertRuleResource,
 		NewAlertRouteResource,
 		NewLogAlertRuleResource,

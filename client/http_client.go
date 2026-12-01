@@ -1188,14 +1188,18 @@ func (c *AxonopsHttpClient) UpdateHealthchecks(ctx context.Context, clusterType,
 // Adaptive Repair types and methods
 
 type AdaptiveRepairSettings struct {
-	Active              bool     `json:"Active"`
-	GcGraceThreshold    int      `json:"GcGraceThreshold"`
-	TableParallelism    int      `json:"TableParallelism"`
-	BlacklistedTables   []string `json:"BlacklistedTables"`
-	FilterTWCSTables    bool     `json:"FilterTWCSTables"`
-	SegmentRetries      int      `json:"SegmentRetries"`
-	SegmentsPerVnode    int      `json:"SegmentsPerVnode,omitempty"`
-	SegmentTargetSizeMB int      `json:"SegmentTargetSizeMB,omitempty"`
+	Active           bool `json:"Active"`
+	GcGraceThreshold int  `json:"GcGraceThreshold"`
+	TableParallelism int  `json:"TableParallelism"`
+	// MaxConcurrentSegments is the maximum number of adaptive repair segments in flight.
+	// -1 means auto-calculated from cluster topology. Replaces TableParallelism.
+	MaxConcurrentSegments int      `json:"MaxConcurrentSegments"`
+	RepairAheadOfSchedule bool     `json:"RepairAheadOfSchedule"`
+	BlacklistedTables     []string `json:"BlacklistedTables"`
+	FilterTWCSTables      bool     `json:"FilterTWCSTables"`
+	SegmentRetries        int      `json:"SegmentRetries"`
+	SegmentsPerVnode      int      `json:"SegmentsPerVnode,omitempty"`
+	SegmentTargetSizeMB   int      `json:"SegmentTargetSizeMB,omitempty"`
 }
 
 func (c *AxonopsHttpClient) GetCassandraAdaptiveRepair(ctx context.Context, clusterType, clusterName string) (*AdaptiveRepairSettings, error) {
