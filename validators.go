@@ -34,6 +34,25 @@ func durationValidator() validator.String {
 	return stringvalidator.RegexMatches(durationRegex, `must be a duration such as "30s", "5m", "1h" or "7d"`)
 }
 
+// singleUnitDurationRegex matches a non-zero duration of at least one second
+// with a single unit, such as "30s" or "5m".
+var singleUnitDurationRegex = regexp.MustCompile(`^0*[1-9][0-9]*(s|m|h|d|w)$`)
+
+// singleUnitDurationValidator validates durations for AxonOps settings that
+// the server parses with a single unit and in whole seconds. The server stores
+// compound values such as "1h30m" without complaint and fails when it uses them.
+func singleUnitDurationValidator() validator.String {
+	return stringvalidator.RegexMatches(singleUnitDurationRegex, `must be a single-unit duration of at least 1s, such as "30s", "5m" or "1h"`)
+}
+
+// notBlankRegex matches any string with a non-whitespace character.
+var notBlankRegex = regexp.MustCompile(`\S`)
+
+// notBlankValidator rejects empty and whitespace-only strings.
+func notBlankValidator() validator.String {
+	return stringvalidator.RegexMatches(notBlankRegex, "must not be blank")
+}
+
 // cronRegex matches a standard 5-field cron expression, optionally with a
 // leading seconds field (6 fields), or an @-descriptor such as @daily.
 var cronRegex = regexp.MustCompile(`^(@(annually|yearly|monthly|weekly|daily|midnight|hourly)|@every\s+\S+|(\S+\s+){4,5}\S+)$`)

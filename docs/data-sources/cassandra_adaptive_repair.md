@@ -58,7 +58,9 @@ data "axonops_cassandra_adaptive_repair" "dse" {
 - `blacklisted_tables` (List of String) List of tables excluded from repair.
 - `filter_twcs_tables` (Boolean) Whether TWCS tables are excluded.
 - `gc_grace_threshold` (Number) GC grace period threshold in seconds.
-- `parallelism` (Number) Number of tables to repair concurrently.
+- `max_concurrent_segments` (Number) Maximum number of adaptive repair segments in flight. Null when auto-calculated from cluster topology. Requires AxonOps Server 2.0.41 or later.
+- `parallelism` (Number, Deprecated) Deprecated: use max_concurrent_segments. Number of tables to repair concurrently.
+- `repair_ahead_of_schedule` (Boolean) Whether tables ahead of schedule may use spare repair slots. Requires AxonOps Server 2.0.41 or later.
 - `segment_retries` (Number) Maximum retry attempts per segment.
 - `segment_target_size_mb` (Number) Target segment size in MB.
 - `segments_per_vnode` (Number) Number of segments per vnode.

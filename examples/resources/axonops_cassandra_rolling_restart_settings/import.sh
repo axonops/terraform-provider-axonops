@@ -1,0 +1,1 @@
+terraform import axonops_cassandra_rolling_restart_settings.example cassandra/my-cassandra-cluster

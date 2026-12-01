@@ -178,3 +178,54 @@ func (c *AxonopsHttpClient) UpdateAgentDisconnectionTolerance(ctx context.Contex
 	}
 	return nil
 }
+
+// Rolling restart settings types and methods
+
+// RollingRestartSettings holds the script and defaults AxonOps uses for
+// rolling restarts of a cluster. PUT replaces the whole document. The API
+// capitalises DCParallelism, unlike the other keys.
+type RollingRestartSettings struct {
+	RestartScript          string `json:"restartScript"`
+	DCParallelism          int64  `json:"DCParallelism"`
+	RackParallelism        int64  `json:"rackParallelism"`
+	NodeParallelism        int64  `json:"nodeParallelism"`
+	ScriptExecutionTimeout string `json:"scriptExecutionTimeout"`
+}
+
+func (c *AxonopsHttpClient) rollingRestartSettingsURL(clusterType, clusterName string) string {
+	return fmt.Sprintf("%s://%s/%s/rollingRestartSettings/%s/%s/%s", c.protocol, c.axonopsHost, axonops_api_version, esc(c.orgid), esc(clusterType), esc(clusterName))
+}
+
+// GetRollingRestartSettings returns the rolling restart settings of a cluster.
+func (c *AxonopsHttpClient) GetRollingRestartSettings(ctx context.Context, clusterType, clusterName string) (*RollingRestartSettings, error) {
+	reqURL := c.rollingRestartSettingsURL(clusterType, clusterName)
+	status, body, err := c.doJSON(ctx, "GET", reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != 200 {
+		return nil, fmt.Errorf("failed to get rolling restart settings: status %d for url %v, body: %s", status, reqURL, string(body))
+	}
+	var settings *RollingRestartSettings
+	if err := json.Unmarshal(body, &settings); err != nil {
+		return nil, fmt.Errorf("failed to decode rolling restart settings response: %w", err)
+	}
+	if settings == nil {
+		return nil, fmt.Errorf("failed to get rolling restart settings: empty response for url %v", reqURL)
+	}
+	return settings, nil
+}
+
+// UpdateRollingRestartSettings replaces the rolling restart settings of a
+// cluster. It does not restart anything.
+func (c *AxonopsHttpClient) UpdateRollingRestartSettings(ctx context.Context, clusterType, clusterName string, settings RollingRestartSettings) error {
+	reqURL := c.rollingRestartSettingsURL(clusterType, clusterName)
+	status, body, err := c.doJSON(ctx, "PUT", reqURL, settings)
+	if err != nil {
+		return err
+	}
+	if status != 200 && status != 204 {
+		return fmt.Errorf("failed to update rolling restart settings: status %d for url %v, body: %s", status, reqURL, string(body))
+	}
+	return nil
+}
