@@ -103,17 +103,25 @@ func (r *httpHealthcheckResource) Schema(ctx context.Context, req resource.Schem
 				Description: "HTTP headers to include in the request.",
 			},
 			"body": schema.StringAttribute{
-				Optional:    true,
-				Computed:    true,
-				Default:     stringdefault.StaticString(""),
-				Description: "The request body for POST/PUT requests.",
+				Optional:           true,
+				Computed:           true,
+				Default:            stringdefault.StaticString(""),
+				Description:        "Ignored by the AxonOps server, which does not store a request body. The value is kept in state only.",
+				DeprecationMessage: "The AxonOps server ignores body. Remove it from the configuration.",
 			},
 			"expected_status": schema.Int64Attribute{
+				Optional:           true,
+				Computed:           true,
+				Default:            int64default.StaticInt64(200),
+				Description:        "Ignored by the AxonOps server, which does not store an expected status code. The value is kept in state only. Default: 200",
+				DeprecationMessage: "The AxonOps server ignores expected_status. Remove it from the configuration.",
+				Validators:         []validator.Int64{int64validator.Between(100, 599)},
+			},
+			"tls_skip_verify": schema.BoolAttribute{
 				Optional:    true,
 				Computed:    true,
-				Default:     int64default.StaticInt64(200),
-				Description: "The expected HTTP status code. Default: 200",
-				Validators:  []validator.Int64{int64validator.Between(100, 599)},
+				Default:     booldefault.StaticBool(false),
+				Description: "Skip TLS certificate and hostname verification when the agent checks an HTTPS URL. Use only for endpoints with self-signed certificates on trusted networks: the agent accepts any certificate, so an impersonated endpoint can pass the check and receive the configured headers. Default: false",
 			},
 			"interval": schema.StringAttribute{
 				Optional:    true,
@@ -153,6 +161,7 @@ type httpHealthcheckResourceData struct {
 	ID                  types.String `tfsdk:"id"`
 	URL                 types.String `tfsdk:"url"`
 	Method              types.String `tfsdk:"method"`
+	TLSSkipVerify       types.Bool   `tfsdk:"tls_skip_verify"`
 	Headers             types.Map    `tfsdk:"headers"`
 	Body                types.String `tfsdk:"body"`
 	ExpectedStatus      types.Int64  `tfsdk:"expected_status"`
@@ -209,7 +218,8 @@ func (r *httpHealthcheckResource) Create(ctx context.Context, req resource.Creat
 		Name:               data.Name.ValueString(),
 		URL:                data.URL.ValueString(),
 		Method:             data.Method.ValueString(),
-		Headers:            headers,
+		TLSSkipVerify:      data.TLSSkipVerify.ValueBool(),
+		Headers:            axonopsClient.HeaderLists(headers),
 		Body:               data.Body.ValueString(),
 		ExpectedStatus:     int(data.ExpectedStatus.ValueInt64()),
 		Interval:           data.Interval.ValueString(),
@@ -286,19 +296,22 @@ func (r *httpHealthcheckResource) Read(ctx context.Context, req resource.ReadReq
 	data.ID = types.StringValue(found.ID)
 	data.URL = types.StringValue(found.URL)
 	data.Method = types.StringValue(found.Method)
-	data.Body = types.StringValue(found.Body)
-	data.ExpectedStatus = types.Int64Value(int64(found.ExpectedStatus))
+	data.TLSSkipVerify = types.BoolValue(found.TLSSkipVerify)
+	// The server drops body and expectedStatus; keep the prior state unless it
+	// returns a value, otherwise every plan shows a diff.
+	if found.Body != "" {
+		data.Body = types.StringValue(found.Body)
+	}
+	if found.ExpectedStatus != 0 {
+		data.ExpectedStatus = types.Int64Value(int64(found.ExpectedStatus))
+	}
 	data.Interval = types.StringValue(preferPriorDuration(data.Interval.ValueString(), found.Interval))
 	data.Timeout = types.StringValue(preferPriorDuration(data.Timeout.ValueString(), found.Timeout))
 	data.Readonly = types.BoolValue(found.Readonly)
 
 	// Convert headers to map
 	// The API omits empty headers; normalise to the schema default {}.
-	foundHeaders := found.Headers
-	if foundHeaders == nil {
-		foundHeaders = map[string]string{}
-	}
-	data.Headers, diags = types.MapValueFrom(ctx, types.StringType, foundHeaders)
+	data.Headers, diags = types.MapValueFrom(ctx, types.StringType, axonopsClient.JoinHeaders(found.Headers))
 	resp.Diagnostics.Append(diags...)
 
 	// Convert supported agent types to list
@@ -364,7 +377,8 @@ func (r *httpHealthcheckResource) Update(ctx context.Context, req resource.Updat
 				Name:               planData.Name.ValueString(),
 				URL:                planData.URL.ValueString(),
 				Method:             planData.Method.ValueString(),
-				Headers:            headers,
+				TLSSkipVerify:      planData.TLSSkipVerify.ValueBool(),
+				Headers:            axonopsClient.HeaderLists(headers),
 				Body:               planData.Body.ValueString(),
 				ExpectedStatus:     int(planData.ExpectedStatus.ValueInt64()),
 				Interval:           planData.Interval.ValueString(),
@@ -497,13 +511,14 @@ func (r *httpHealthcheckResource) ImportState(ctx context.Context, req resource.
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), found.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("url"), found.URL)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("method"), found.Method)...)
-	importHeaders := found.Headers
-	if importHeaders == nil {
-		importHeaders = map[string]string{}
-	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("headers"), importHeaders)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("headers"), axonopsClient.JoinHeaders(found.Headers))...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("body"), found.Body)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("expected_status"), int64(found.ExpectedStatus))...)
+	importStatus := int64(found.ExpectedStatus)
+	if importStatus == 0 {
+		importStatus = 200
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("expected_status"), importStatus)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("tls_skip_verify"), found.TLSSkipVerify)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("interval"), found.Interval)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("timeout"), found.Timeout)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("readonly"), found.Readonly)...)

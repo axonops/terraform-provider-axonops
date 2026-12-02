@@ -27,7 +27,11 @@ const redacted = "***REDACTED***"
 // sensitiveKeyParts marks JSON keys whose values may hold credentials:
 // integration params (webhook URLs, API keys, passwords), connector configs
 // and backup remote configs.
-var sensitiveKeyParts = []string{"password", "secret", "token", "key", "config", "params", "url", "credential"}
+var sensitiveKeyParts = []string{"password", "secret", "token", "key", "config", "params", "url", "credential", "header", "authorization"}
+
+// sensitiveKeys are matched exactly because they are too short to match as
+// substrings: "http" holds the healthcheck URL but is also part of "httpchecks".
+var sensitiveKeys = map[string]bool{"http": true}
 
 // redactBody returns body with values of sensitive JSON keys replaced, so
 // AXONOPS_DEBUG output never contains secrets. Non-JSON bodies are replaced
@@ -67,6 +71,9 @@ func redactValue(v interface{}) interface{} {
 
 func isSensitiveKey(k string) bool {
 	lk := strings.ToLower(k)
+	if sensitiveKeys[lk] {
+		return true
+	}
 	for _, part := range sensitiveKeyParts {
 		if strings.Contains(lk, part) {
 			return true
@@ -1093,11 +1100,36 @@ type HTTPHealthcheck struct {
 	Integrations       HealthcheckIntegrations `json:"integrations"`
 	Readonly           bool                    `json:"readonly"`
 	SupportedAgentType []string                `json:"supportedAgentType"`
-	URL                string                  `json:"url"`
+	URL                string                  `json:"http"`
 	Method             string                  `json:"method"`
-	Headers            map[string]string       `json:"headers,omitempty"`
+	TLSSkipVerify      bool                    `json:"tls_skip_verify"`
+	Headers            map[string][]string     `json:"headers,omitempty"`
 	Body               string                  `json:"body,omitempty"`
 	ExpectedStatus     int                     `json:"expectedStatus,omitempty"`
+}
+
+// HeaderLists converts one value per header into the server's
+// map[string][]string form. It returns nil for an empty map so the field is
+// omitted.
+func HeaderLists(h map[string]string) map[string][]string {
+	if len(h) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(h))
+	for k, v := range h {
+		out[k] = []string{v}
+	}
+	return out
+}
+
+// JoinHeaders converts server headers to one value per header, joining
+// multiple values with ", ". It never returns nil.
+func JoinHeaders(h map[string][]string) map[string]string {
+	out := make(map[string]string, len(h))
+	for k, v := range h {
+		out[k] = strings.Join(v, ", ")
+	}
+	return out
 }
 
 type TCPHealthcheck struct {

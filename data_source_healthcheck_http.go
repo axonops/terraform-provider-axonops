@@ -73,18 +73,24 @@ func (d *httpHealthcheckDataSource) Schema(ctx context.Context, req datasource.S
 				Computed:    true,
 				Description: "The HTTP method.",
 			},
+			"tls_skip_verify": schema.BoolAttribute{
+				Computed:    true,
+				Description: "Whether the agent skips TLS certificate verification for an HTTPS URL. When true, the check has no protection against an impersonated endpoint.",
+			},
 			"headers": schema.MapAttribute{
 				ElementType: types.StringType,
 				Computed:    true,
 				Description: "HTTP headers.",
 			},
 			"body": schema.StringAttribute{
-				Computed:    true,
-				Description: "The request body.",
+				Computed:           true,
+				Description:        "Always empty: the AxonOps server does not store a request body.",
+				DeprecationMessage: "The AxonOps server does not store body; this attribute is always empty.",
 			},
 			"expected_status": schema.Int64Attribute{
-				Computed:    true,
-				Description: "The expected HTTP status code.",
+				Computed:           true,
+				Description:        "Always 0: the AxonOps server does not store an expected status code.",
+				DeprecationMessage: "The AxonOps server does not store expected_status; this attribute is always 0.",
 			},
 			"interval": schema.StringAttribute{
 				Computed:    true,
@@ -114,6 +120,7 @@ type httpHealthcheckDataSourceData struct {
 	ID                  types.String `tfsdk:"id"`
 	URL                 types.String `tfsdk:"url"`
 	Method              types.String `tfsdk:"method"`
+	TLSSkipVerify       types.Bool   `tfsdk:"tls_skip_verify"`
 	Headers             types.Map    `tfsdk:"headers"`
 	Body                types.String `tfsdk:"body"`
 	ExpectedStatus      types.Int64  `tfsdk:"expected_status"`
@@ -154,13 +161,14 @@ func (d *httpHealthcheckDataSource) Read(ctx context.Context, req datasource.Rea
 	data.ID = types.StringValue(found.ID)
 	data.URL = types.StringValue(found.URL)
 	data.Method = types.StringValue(found.Method)
+	data.TLSSkipVerify = types.BoolValue(found.TLSSkipVerify)
 	data.Body = types.StringValue(found.Body)
 	data.ExpectedStatus = types.Int64Value(int64(found.ExpectedStatus))
 	data.Interval = types.StringValue(found.Interval)
 	data.Timeout = types.StringValue(found.Timeout)
 	data.Readonly = types.BoolValue(found.Readonly)
 
-	data.Headers, diags = types.MapValueFrom(ctx, types.StringType, found.Headers)
+	data.Headers, diags = types.MapValueFrom(ctx, types.StringType, axonopsClient.JoinHeaders(found.Headers))
 	resp.Diagnostics.Append(diags...)
 
 	data.SupportedAgentTypes, diags = types.ListValueFrom(ctx, types.StringType, found.SupportedAgentType)
