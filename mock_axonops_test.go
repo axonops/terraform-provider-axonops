@@ -978,10 +978,34 @@ func (m *mockAxonOpsServer) handleHealthchecks(w http.ResponseWriter, r *http.Re
 		}
 		writeJSON(w, http.StatusOK, doc)
 	case http.MethodPut:
+		body := readBody(r)
+		// Like the real server: headers must be lists of strings, and the URL
+		// lives under "http".
+		var strict struct {
+			HTTPChecks []struct {
+				HTTP    string              `json:"http"`
+				Headers map[string][]string `json:"headers"`
+			} `json:"httpchecks"`
+		}
+		if err := json.Unmarshal(body, &strict); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		for _, c := range strict.HTTPChecks {
+			if c.HTTP == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		}
 		var doc axonopsClient.HealthchecksResponse
-		if err := json.Unmarshal(readBody(r), &doc); err != nil {
+		if err := json.Unmarshal(body, &doc); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
+		}
+		// The real server does not store body or expectedStatus.
+		for i := range doc.HTTPChecks {
+			doc.HTTPChecks[i].Body = ""
+			doc.HTTPChecks[i].ExpectedStatus = 0
 		}
 		m.healthchecks[key] = &doc
 		w.WriteHeader(http.StatusOK)

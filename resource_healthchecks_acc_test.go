@@ -99,3 +99,88 @@ func testAccCheckHealthchecksDocumentHasAll(srv *mockAxonOpsServer, clusterType,
 		return nil
 	}
 }
+
+// TestAccHealthcheckHTTP_serverShape covers the fields the server actually
+// stores: the URL under "http", headers as lists and tls_skip_verify. body and
+// expected_status are dropped by the server and must not cause a diff.
+func TestAccHealthcheckHTTP_serverShape(t *testing.T) {
+	srv := newAccTestServer(t)
+
+	config := func(url, accept string, skip bool) string {
+		return testAccProviderConfig(srv.URL()) + fmt.Sprintf(`
+resource "axonops_healthcheck_http" "h" {
+  cluster_name    = "ccluster"
+  name            = "http-shape"
+  url             = %q
+  method          = "POST"
+  body            = "{\"check\":\"deep\"}"
+  expected_status = 204
+  tls_skip_verify = %t
+  headers = {
+    "Accept" = %q
+  }
+}
+
+data "axonops_healthcheck_http" "h" {
+  cluster_name = "ccluster"
+  name         = axonops_healthcheck_http.h.name
+}
+`, url, skip, accept)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config("https://localhost:8443/health", "application/json", true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("axonops_healthcheck_http.h", "url", "https://localhost:8443/health"),
+					resource.TestCheckResourceAttr("axonops_healthcheck_http.h", "headers.Accept", "application/json"),
+					resource.TestCheckResourceAttr("axonops_healthcheck_http.h", "tls_skip_verify", "true"),
+					resource.TestCheckResourceAttr("axonops_healthcheck_http.h", "body", `{"check":"deep"}`),
+					resource.TestCheckResourceAttr("axonops_healthcheck_http.h", "expected_status", "204"),
+					resource.TestCheckResourceAttr("data.axonops_healthcheck_http.h", "url", "https://localhost:8443/health"),
+					resource.TestCheckResourceAttr("data.axonops_healthcheck_http.h", "headers.Accept", "application/json"),
+					resource.TestCheckResourceAttr("data.axonops_healthcheck_http.h", "tls_skip_verify", "true"),
+					testAccCheckHTTPHealthcheckURL(srv, "ccluster", "http-shape", "https://localhost:8443/health"),
+				),
+			},
+			{
+				Config: config("http://localhost:8080/health", "text/plain", false),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("axonops_healthcheck_http.h", "headers.Accept", "text/plain"),
+					resource.TestCheckResourceAttr("axonops_healthcheck_http.h", "tls_skip_verify", "false"),
+					testAccCheckHTTPHealthcheckURL(srv, "ccluster", "http-shape", "http://localhost:8080/health"),
+				),
+			},
+			{
+				ResourceName:      "axonops_healthcheck_http.h",
+				ImportState:       true,
+				ImportStateId:     "cassandra/ccluster/http-shape",
+				ImportStateVerify: true,
+				// Not stored by the server, so import cannot recover them.
+				ImportStateVerifyIgnore: []string{"body", "expected_status"},
+			},
+		},
+	})
+}
+
+func testAccCheckHTTPHealthcheckURL(srv *mockAxonOpsServer, clusterName, name, want string) resource.TestCheckFunc {
+	return func(_ *terraform.State) error {
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		doc := srv.healthchecks[clusterKey("cassandra", clusterName)]
+		if doc == nil {
+			return fmt.Errorf("no healthchecks document for %s", clusterName)
+		}
+		for _, c := range doc.HTTPChecks {
+			if c.Name == name {
+				if c.URL != want {
+					return fmt.Errorf("server URL = %q, want %q", c.URL, want)
+				}
+				return nil
+			}
+		}
+		return fmt.Errorf("HTTP healthcheck %q not on server", name)
+	}
+}

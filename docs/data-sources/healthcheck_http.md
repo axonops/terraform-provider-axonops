@@ -31,10 +31,6 @@ output "healthcheck_interval" {
   value = data.axonops_healthcheck_http.existing.interval
 }
 
-output "healthcheck_expected_status" {
-  value = data.axonops_healthcheck_http.existing.expected_status
-}
-
 output "healthcheck_agent_types" {
   value = data.axonops_healthcheck_http.existing.supported_agent_types
 }
@@ -54,8 +50,8 @@ output "healthcheck_agent_types" {
 
 ### Read-Only
 
-- `body` (String) The request body.
-- `expected_status` (Number) The expected HTTP status code.
+- `body` (String, Deprecated) Always empty: the AxonOps server does not store a request body.
+- `expected_status` (Number, Deprecated) Always 0: the AxonOps server does not store an expected status code.
 - `headers` (Map of String) HTTP headers.
 - `id` (String) The unique identifier for the healthcheck.
 - `interval` (String) The interval between checks.
@@ -63,4 +59,5 @@ output "healthcheck_agent_types" {
 - `readonly` (Boolean) Whether the healthcheck is read-only.
 - `supported_agent_types` (List of String) List of agent types this healthcheck applies to.
 - `timeout` (String) The timeout for the check.
+- `tls_skip_verify` (Boolean) Whether the agent skips TLS certificate verification for an HTTPS URL. When true, the check has no protection against an impersonated endpoint.
 - `url` (String) The URL to check.
